@@ -140,8 +140,9 @@ def init_db():
     from pm import init_pm
     from iot import init_iot
     from hw import init_hw
+    from c3 import init_c3
     con = sqlite3.connect(DB); con.row_factory = sqlite3.Row
-    init_pm(con); init_iot(con); init_hw(con); con.close()
+    init_pm(con); init_iot(con); init_hw(con); init_c3(con); con.close()
 
 def _init_db_core():
     con = sqlite3.connect(DB)
@@ -1568,6 +1569,8 @@ from iot import iot as _iot, mqtt_start
 app.register_blueprint(_iot)
 from hw import hw as _hw
 app.register_blueprint(_hw)
+from c3 import c3 as _c3
+app.register_blueprint(_c3)
 
 # old research URLs → tasks board
 @app.route("/research")

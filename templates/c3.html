@@ -1,0 +1,117 @@
+{% extends "base.html" %}{% block title %}ESP32-C3 network · Rainflow{% endblock %}
+{% block pagetitle %}ESP32-C3 network{% endblock %}
+{% block head %}<style>
+.bgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin-top:10px}
+.bd{background:var(--surface2);border-radius:14px;padding:12px}.bd h4{margin:0;font-size:15px;display:flex;align-items:center;gap:6px}
+.bd .m{font-size:12.5px;color:var(--muted);margin-top:4px;line-height:1.5}.bd .fw{font-size:11.5px;padding:1px 7px;border-radius:999px;background:var(--surface);border:1px solid var(--line2)}
+.bd .fw.old{background:#fef7e0;border-color:#f9ab00;color:#b06000}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--line2)}.dot.on{background:#188038;box-shadow:0 0 0 3px #e6f4ea}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:860px){.two{grid-template-columns:1fr}}
+svg.map,svg.ana{width:100%;display:block;background:var(--surface2);border-radius:12px}
+table.sc{width:100%;border-collapse:collapse;font-size:13px}table.sc td,table.sc th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}
+.bar{height:7px;border-radius:4px;background:#0b57d0;display:inline-block;vertical-align:middle}
+.ev{font-size:12.5px;padding:5px 0;border-bottom:1px solid var(--line);word-break:break-word}.ev .t{color:var(--muted);font-size:11.5px}
+.qb{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.key{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+</style>{% endblock %}
+{% block body %}
+<div class="ph"><div><h1>ESP32-C3 network</h1><div class="sub">C3 Control boards · the board with internet reports every minute · this page refreshes every 15 s</div></div></div>
+
+{% if not nets %}
+<div class="card"><h3>Connect your boards</h3>
+<ol class="muted" style="line-height:1.8;margin:6px 0 0 18px;padding:0">
+<li>In the C3 Control app: <b>🌐 Net</b> → connect one board to your router.</li>
+<li><b>3 · Online server</b> → type <span class="key">{{ request.url_root.rstrip('/') }}</span> → <b>☁ Save on all boards</b>.</li>
+<li>Tap <b>📋 Copy key</b> and paste it below.</li></ol></div>
+{% endif %}
+
+{% for n in nets %}
+<div class="card c3net" data-id="{{n.id}}">
+  <div class="row" style="gap:8px;align-items:center"><h2 style="flex:1;margin:0">{{n.name}}</h2><span class="muted lastrep">…</span></div>
+  <div class="bgrid boards"></div>
+  <div class="two" style="margin-top:14px">
+    <div><h3 style="margin:0 0 6px">Links</h3><svg class="map" viewBox="0 0 400 260"></svg>
+      <div class="muted" style="font-size:12px;margin-top:4px">What the internet board hears. Line colour: green ESP-NOW · blue Bluetooth LR · purple Wi-Fi. Number = signal (dBm).</div></div>
+    <div><h3 style="margin:0 0 6px">Wi-Fi analyser <span class="muted scants" style="font-size:12px;font-weight:400"></span></h3><svg class="ana" viewBox="0 0 400 200"></svg>
+      <div style="max-height:220px;overflow:auto;margin-top:6px"><table class="sc"><thead><tr><th>Network</th><th>Signal</th><th>Ch</th></tr></thead><tbody class="scan"></tbody></table></div></div>
+  </div>
+  <div class="two" style="margin-top:14px">
+    <div><h3 style="margin:0">Control</h3>
+      <form class="row cmdf" style="gap:6px;margin-top:8px"><input name="cmd" placeholder="any app command, e.g. GET · MSG 0 hello · RCMD 9C5C 8989 GET" style="flex:1"><button class="sm">Send</button></form>
+      <div class="qb">
+        <button class="sec sm" data-c="GET">↻ Status now</button>
+        <button class="sec sm" data-c="SCAN">📶 Scan Wi-Fi now</button>
+        <button class="sm" data-c="OTAURL {{ota_url}} spread" data-confirm="Download the newest firmware from GitHub to the internet board, install it, then update every other board? (~5-10 min, boards restart)">⬆ Update ALL boards</button>
+        <button class="sec sm" data-c="OTAURL {{ota_url}}" data-confirm="Update only the internet board from GitHub?">⬆ Only internet board</button>
+        <button class="sec sm" data-c="SPREAD all" data-confirm="Send the internet board's firmware to every other board?">⇉ Spread to others</button>
+        <button class="danger sm" data-c="RESTART" data-confirm="Restart the internet board?">Restart</button>
+      </div>
+      <div class="muted cmdres" style="font-size:12.5px;margin-top:6px">Commands run at the board's next report (within a minute; every 5 s for 2 min after a command).</div>
+      <div class="cmds" style="margin-top:8px"></div>
+    </div>
+    <div><h3 style="margin:0">Board messages</h3><div class="events" style="max-height:300px;overflow:auto;margin-top:6px"></div></div>
+  </div>
+  <details style="margin-top:12px"><summary class="muted">Settings</summary>
+    <form method="post" action="{{url_for('c3.page_action', nid=n.id, action='rename')}}" class="row" style="gap:6px;margin-top:8px"><input name="name" value="{{n.name}}"><button class="sec sm">Rename</button></form>
+    <div class="muted" style="margin-top:8px">Each board also appears on <a href="{{url_for('iot.data_page')}}">Live data</a> (temperature, memory, signal to every board) with charts, alerts and CSV.</div>
+    <form method="post" action="{{url_for('c3.page_action', nid=n.id, action='remove')}}" onsubmit="return confirm('Remove this network and all its data from the server? Boards keep running.')" style="margin-top:8px"><button class="danger sm">Remove network</button></form>
+  </details>
+</div>
+{% endfor %}
+
+<details class="card" {% if not nets %}open{% endif %}><summary style="font-weight:500">+ Add a network {% if waiting %}<span class="muted">({{waiting}} waiting - boards are already reporting)</span>{% endif %}</summary>
+<form method="post" action="{{url_for('c3.claim')}}" style="margin-top:8px"><div class="grid g3"><div><label>Network key (app → 🌐 Net → Copy key)</label><input name="key" required placeholder="c3_…"></div><div><label>Name</label><input name="name" placeholder="Home + farm"></div></div><br><button>Add network</button></form></details>
+{% endblock %}
+{% block scripts %}
+<script>
+const VC={espnow:'#188038','espnow-lr':'#188038',bt:'#0b57d0',wifi:'#7b1fa2',lost:'#bdc1c6'};
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function viaName(v){return {espnow:'ESP-NOW','espnow-lr':'ESP-NOW LR',bt:'Bluetooth LR',wifi:'Wi-Fi',internet:'internet',lost:'not heard'}[v]||v||'';}
+function up(s){if(!s)return '';const h=Math.floor(s/3600);return h>=24?Math.floor(h/24)+' d':h?h+' h':Math.floor(s/60)+' min';}
+function render(card,s){
+ card.querySelector('.lastrep').textContent=s.net.last_seen?('last report '+s.net.ago):'waiting for the first report…';
+ // boards
+ card.querySelector('.boards').innerHTML=s.boards.map(b=>{
+  const n=b.net||{};
+  return `<div class="bd"><h4><span class="dot ${b.online?'on':''}"></span>${b.gw?'🌐 ':''}${esc(b.id)}<span style="font-weight:400;color:var(--muted)">${b.nick&&b.nick!==b.id?esc(b.nick):''}</span></h4>
+   <div class="m"><span class="fw ${b.old?'old':''}">fw ${esc(b.fw)}${b.old?' ⬆':''}</span> · ${esc(b.ago)}<br>
+   ${b.via==='internet'?`router "${esc(n.ssid||'')}" ${n.ok?'✓ online':'…'} ${n.rssi||''} dBm · ch ${b.ch||''}<br>${b.temp!=null?b.temp+' °C · ':''}${b.heap!=null?b.heap+' KB free · ':''}up ${up(b.up)}`
+   :`${esc(viaName(b.via))}${b.rssi?' · '+b.rssi+' dBm':''}`}
+   ${b.pname?'<br>📍 '+esc(b.pname):''}${b.lat?` <a href="https://maps.google.com/?q=${b.lat},${b.lon}" target="_blank">map</a>`:''}</div></div>`;}).join('')||'<div class="muted">No boards yet</div>';
+ // link map: internet board in the middle, the rest around it
+ const svg=card.querySelector('.map'),gw=s.boards.find(b=>b.via==='internet');let h='';
+ if(gw){const others=s.boards.filter(b=>b!==gw),cx=200,cy=130,R=95;
+  others.forEach((b,i)=>{const a=-Math.PI/2+i*2*Math.PI/Math.max(1,others.length),x=cx+R*1.5*Math.cos(a),y=cy+R*Math.sin(a);
+   const l=(gw.links||[]).find(k=>k.id===b.id)||{};const v=l.via||b.via||'lost';
+   h+=`<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${VC[v]||'#888'}" stroke-width="${v==='lost'?1.5:3}" ${v==='lost'?'stroke-dasharray="5 4"':''}/>`;
+   if(l.rssi)h+=`<text x="${(cx+x)/2}" y="${(cy+y)/2-4}" font-size="11" text-anchor="middle" fill="#3c4043">${l.rssi}</text>`;
+   h+=`<circle cx="${x}" cy="${y}" r="17" fill="${b.online?'#e8f0fe':'#f1f3f4'}" stroke="#0b57d0"/><text x="${x}" y="${y+4}" font-size="11" text-anchor="middle" fill="#202124">${esc(b.id)}</text>`;});
+  h+=`<circle cx="${cx}" cy="${cy}" r="22" fill="#e6f4ea" stroke="#188038" stroke-width="2"/><text x="${cx}" y="${cy-2}" font-size="11" text-anchor="middle" fill="#202124">${esc(gw.id)}</text><text x="${cx}" y="${cy+11}" font-size="10" text-anchor="middle">🌐</text>`;}
+ else h='<text x="200" y="130" text-anchor="middle" fill="#5f6368" font-size="13">No report yet</text>';
+ svg.innerHTML=h;
+ // Wi-Fi analyser: channel hills
+ card.querySelector('.scants').textContent=s.scan_ts?'· scanned '+s.scan_ts.slice(5,16):'· every 10 min';
+ const ana=card.querySelector('.ana');let g='';const X=c=>20+(c+1)*(360/16),Y=r=>180-(Math.max(-100,Math.min(-20,r))+100)*2;
+ for(let c=1;c<=13;c++)g+=`<text x="${X(c)}" y="196" font-size="10" text-anchor="middle" fill="#5f6368">${c}</text><line x1="${X(c)}" y1="180" x2="${X(c)}" y2="20" stroke="#e3e8ef"/>`;
+ [-40,-60,-80].forEach(r=>g+=`<text x="16" y="${Y(r)+3}" font-size="9" text-anchor="end" fill="#5f6368">${r}</text>`);
+ const pal=['#0b57d0','#188038','#e37400','#b3261e','#7b1fa2','#00838f','#c5221f','#5f6368'];
+ s.scan.slice(0,14).forEach((w,i)=>{const c=w.ch||1,x0=X(c-2),x1=X(c+2),y=Y(w.rssi),col=pal[i%pal.length];
+  g+=`<path d="M${x0} 180 C ${X(c-1)} ${y}, ${X(c+1)} ${y}, ${x1} 180" fill="${col}22" stroke="${col}" stroke-width="1.6"/><text x="${X(c)}" y="${y+12}" font-size="9.5" text-anchor="middle" fill="${col}">${esc(w.ssid.slice(0,12))}</text>`;});
+ ana.innerHTML=g;
+ card.querySelector('.scan').innerHTML=s.scan.map(w=>`<tr><td>${w.open?'🔓':'🔒'} ${esc(w.ssid)}</td><td><span class="bar" style="width:${Math.max(4,(w.rssi+100)*1.2)}px"></span> ${w.rssi}</td><td>${w.ch}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">No scan yet</td></tr>';
+ // commands and messages
+ card.querySelector('.cmds').innerHTML=s.cmds.map(c=>`<div class="ev"><span class="t">${esc(c.ts.slice(5,16))} · ${esc(c.who)} · ${c.delivered?'✓ sent to board '+esc((c.dts||'').slice(11,16)):'⏳ waiting for the board'}</span><br><span class="key">${esc(c.cmd.length>70?c.cmd.slice(0,70)+'…':c.cmd)}</span></div>`).join('');
+ card.querySelector('.events').innerHTML=s.events.map(e=>{const d=e.data||{};let txt=d.msg||d.text||'';
+  if(e.t==='chat')txt=`💬 ${esc(d.u||'')} @ ${esc(d.from||'')}: ${esc(d.text)}`;else if(e.t==='remote')txt=`↩ ${esc(d.from)}: ${esc(JSON.stringify(d.body).slice(0,160))}`;else if(e.t==='scan')txt=`📶 scan: ${(d.list||[]).length} networks`;else txt=esc(txt||JSON.stringify(d).slice(0,160));
+  return `<div class="ev"><span class="t">${esc(e.ts.slice(5,16))} · ${esc(e.t)}</span><br>${txt}</div>`;}).join('')||'<div class="muted">Nothing yet</div>';
+}
+document.querySelectorAll('.c3net').forEach(card=>{
+ const id=card.dataset.id;
+ const load=()=>fetch('/c3/'+id+'/json').then(r=>r.json()).then(s=>render(card,s)).catch(()=>{});
+ const send=cmd=>fetch('/c3/'+id+'/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd})}).then(r=>r.json()).then(j=>{card.querySelector('.cmdres').textContent=j.ok?'✓ Queued - the board picks it up within a minute.':'✗ '+(j.error||'failed');load();});
+ card.querySelector('.cmdf').onsubmit=e=>{e.preventDefault();const i=e.target.cmd;if(i.value.trim()){send(i.value.trim());i.value='';}};
+ card.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;send(b.dataset.c);});
+ load();setInterval(load,15000);
+});
+</script>
+{% endblock %}

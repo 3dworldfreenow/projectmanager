@@ -28,6 +28,7 @@ Repo: https://github.com/3dworldfreenow/projectmanager · Status: in active use,
 | **Firmware** | Versions with release notes and binaries, dev → testing → stable |
 | **Documents · Agreement · Milestones** | File store; versioned agreement each member accepts (PDF export with timestamps); milestones with amounts, due dates, paid status and invoice PDF |
 | **Live data** | Devices with API keys, values and charts per sensor field, threshold alerts, commands to devices, CSV export |
+| **ESP32-C3 network** | Boards running [C3 Control](https://github.com/3dworldfreenow/esp32c3) report through the board that has internet: every board's status, firmware, links and signal, a Wi-Fi analyser (channels and signal over time), board messages, and remote commands — including **⬆ Update ALL boards** from GitHub. Each board also shows on Live data |
 | **API & ESP32 docs** | In-app docs with copy-paste ESP32 sketches (HTTP and MQTT), curl, Python |
 | **Team members** | Roles, invite links, backups & export, Google Drive backup |
 
@@ -46,6 +47,7 @@ Repo: https://github.com/3dworldfreenow/projectmanager · Status: in active use,
 | `app.py` | Core: auth, users/invites, chat, calls & meeting rooms, documents, agreement, hardware, tests, firmware, milestones, activity, backups, PDF/Excel export |
 | `pm.py` | Project management: tasks/board, timeline, calendar, notifications, push subscriptions, reports |
 | `iot.py` | Devices, data ingestion (HTTP + MQTT), commands, alerts, read API, live-data page |
+| `c3.py` | ESP32-C3 network (C3 Control): `/api/v1/c3/report` (board → server, header `X-C3-Key`), `/api/v1/c3/state`, `/api/v1/c3/command`, `/api/v1/c3/scans` (app), page `/c3` |
 | `webpush.py` | Web Push (RFC 8291 / VAPID) implemented on `cryptography` — no third-party push service |
 | `templates/` | Jinja pages. `base.html` holds the theme, navigation, PWA shell and site-wide call/notification scripts |
 | `static/` | PWA manifest, icons, service worker (`sw.js`) |
