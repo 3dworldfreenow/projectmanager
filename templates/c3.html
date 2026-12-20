@@ -12,6 +12,8 @@ table.sc{width:100%;border-collapse:collapse;font-size:13px}table.sc td,table.sc
 .bar{height:7px;border-radius:4px;background:#0b57d0;display:inline-block;vertical-align:middle}
 .ev{font-size:12.5px;padding:5px 0;border-bottom:1px solid var(--line);word-break:break-word}.ev .t{color:var(--muted);font-size:11.5px}
 .qb{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.lv{font-size:12px;font-weight:600;padding:2px 10px;border-radius:999px;background:var(--surface2)}
+.lv.STILL{background:#e6f4ea;color:#188038}.lv.TINY{background:#e8f0fe;color:#0b57d0}.lv.MOTION{background:#fef7e0;color:#b06000}.lv.STRONG{background:#fce8e6;color:#c5221f}
 .key{font-family:ui-monospace,Menlo,monospace;font-size:12px}
 </style>{% endblock %}
 {% block body %}
@@ -34,6 +36,13 @@ table.sc{width:100%;border-collapse:collapse;font-size:13px}table.sc td,table.sc
       <div class="muted" style="font-size:12px;margin-top:4px">What the internet board hears. Line colour: green ESP-NOW · blue Bluetooth LR · purple Wi-Fi. Number = signal (dBm).</div></div>
     <div><h3 style="margin:0 0 6px">Wi-Fi analyser <span class="muted scants" style="font-size:12px;font-weight:400"></span></h3><svg class="ana" viewBox="0 0 400 200"></svg>
       <div style="max-height:220px;overflow:auto;margin-top:6px"><table class="sc"><thead><tr><th>Network</th><th>Signal</th><th>Ch</th></tr></thead><tbody class="scan"></tbody></table></div></div>
+  </div>
+  <div style="margin-top:14px">
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><h3 style="margin:0">Radar</h3><span class="rlevel lv">…</span><span class="muted rinfo" style="font-size:12.5px;flex:1"></span>
+      <span class="qb" style="margin:0"><button class="sec sm" data-span="10">10 min</button><button class="sec sm" data-span="60">1 h</button><button class="sec sm" data-span="1440">24 h</button></span></div>
+    <svg class="rchart" viewBox="0 0 800 230" style="width:100%;display:block;background:var(--surface2);border-radius:12px;margin-top:6px"></svg>
+    <div class="qb"><button class="sm rstart">▶ Start radar (stays on)</button><button class="sec sm" data-c="LIVE">🔴 Live (every 5 s, 3 min)</button><button class="danger sm" data-c="RADAR off" data-confirm="Stop the radar on all boards?">■ Stop radar</button></div>
+    <div class="muted" style="font-size:12px;margin-top:4px">Motion score per link (how much the Wi-Fi channel between two boards changes, against its own quiet level). Above 3 tiny movement · 6 movement · 12 strong. Normal reports every minute - Live updates every 5 s while you watch.</div>
   </div>
   <div class="two" style="margin-top:14px">
     <div><h3 style="margin:0">Control</h3>
@@ -69,6 +78,7 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;',
 function viaName(v){return {espnow:'ESP-NOW','espnow-lr':'ESP-NOW LR',bt:'Bluetooth LR',wifi:'Wi-Fi',internet:'internet',lost:'not heard'}[v]||v||'';}
 function up(s){if(!s)return '';const h=Math.floor(s/3600);return h>=24?Math.floor(h/24)+' d':h?h+' h':Math.floor(s/60)+' min';}
 function render(card,s){
+ card._boards=s.boards;
  card.querySelector('.lastrep').textContent=s.net.last_seen?('last report '+s.net.ago):'waiting for the first report…';
  // boards
  card.querySelector('.boards').innerHTML=s.boards.map(b=>{
@@ -102,7 +112,8 @@ function render(card,s){
  // commands and messages
  card.querySelector('.cmds').innerHTML=s.cmds.map(c=>`<div class="ev"><span class="t">${esc(c.ts.slice(5,16))} · ${esc(c.who)} · ${c.delivered?'✓ sent to board '+esc((c.dts||'').slice(11,16)):'⏳ waiting for the board'}</span><br><span class="key">${esc(c.cmd.length>70?c.cmd.slice(0,70)+'…':c.cmd)}</span></div>`).join('');
  card.querySelector('.events').innerHTML=s.events.map(e=>{const d=e.data||{};let txt=d.msg||d.text||'';
-  if(e.t==='chat')txt=`💬 ${esc(d.u||'')} @ ${esc(d.from||'')}: ${esc(d.text)}`;else if(e.t==='remote')txt=`↩ ${esc(d.from)}: ${esc(JSON.stringify(d.body).slice(0,160))}`;else if(e.t==='scan')txt=`📶 scan: ${(d.list||[]).length} networks`;else txt=esc(txt||JSON.stringify(d).slice(0,160));
+  if(e.t==='rstate')txt=d.on?`📡 radar on: ${esc(d.ids)} ${d.rate} Hz${d.keep?' (stays on)':''}`:'📡 radar off';
+  else if(e.t==='chat')txt=`💬 ${esc(d.u||'')} @ ${esc(d.from||'')}: ${esc(d.text)}`;else if(e.t==='remote')txt=`↩ ${esc(d.from)}: ${esc(JSON.stringify(d.body).slice(0,160))}`;else if(e.t==='scan')txt=`📶 scan: ${(d.list||[]).length} networks`;else txt=esc(txt||JSON.stringify(d).slice(0,160));
   return `<div class="ev"><span class="t">${esc(e.ts.slice(5,16))} · ${esc(e.t)}</span><br>${txt}</div>`;}).join('')||'<div class="muted">Nothing yet</div>';
 }
 document.querySelectorAll('.c3net').forEach(card=>{
@@ -111,7 +122,35 @@ document.querySelectorAll('.c3net').forEach(card=>{
  const send=cmd=>fetch('/c3/'+id+'/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd})}).then(r=>r.json()).then(j=>{card.querySelector('.cmdres').textContent=j.ok?'✓ Queued - the board picks it up within a minute.':'✗ '+(j.error||'failed');load();});
  card.querySelector('.cmdf').onsubmit=e=>{e.preventDefault();const i=e.target.cmd;if(i.value.trim()){send(i.value.trim());i.value='';}};
  card.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;send(b.dataset.c);});
- load();setInterval(load,15000);
+ card._boards=[];
+ let span=10,live=0;
+ const RC=['#0b57d0','#188038','#e37400','#b3261e','#7b1fa2','#00838f'];
+ const loadRadar=()=>fetch('/c3/'+id+'/radar?minutes='+span).then(r=>r.json()).then(r=>drawRadar(card,r,span,RC)).catch(()=>{});
+ card.querySelectorAll('[data-span]').forEach(b=>b.onclick=()=>{span=+b.dataset.span;loadRadar();});
+ card.querySelector('[data-c="LIVE"]').addEventListener('click',()=>{live=Date.now()+180000;});
+ card.querySelector('.rstart').onclick=()=>{const ids=card._boards.map(b=>b.id);if(ids.length<2){alert('Need 2 or more boards reporting');return;}
+   if(confirm('Start the radar on '+ids.join(', ')+' and keep it on (also after restarts)?'))send('RADAR keep '+ids.join(',')+' 10');};
+ const _render=render;
+ load();loadRadar();setInterval(load,15000);
+ (function tick(){setTimeout(()=>{loadRadar();tick();},Date.now()<live?5000:15000);})();
 });
+function drawRadar(card,r,span,RC){
+ const svg=card.querySelector('.rchart'),W=800,H=230,L=34,B=22,T=10,R=10;
+ const lv=card.querySelector('.rlevel');lv.textContent=r.room.level;lv.className='rlevel lv '+r.room.level.replace(' ','');
+ const st=r.state||{};
+ card.querySelector('.rinfo').textContent=(st.on?'on · '+(st.ids||'')+' · '+st.rate+' Hz'+(st.keep?' · stays on':''):'radar off')+(r.last?' · last data '+r.last_ago:'')+(st.err?' · ⚠ '+st.err:'');
+ const now=r.server_ms||Date.now(),t0=now-span*60000,X=ms=>L+(ms-t0)/(span*60000)*(W-L-R);
+ const ymax=Math.max(15,...Object.values(r.links).map(l=>Math.min(40,Math.max(0,...l.score)))),Y=v=>H-B-Math.min(v,ymax)/ymax*(H-B-T);
+ let g='';
+ [[3,'tiny'],[6,'move'],[12,'strong']].forEach(([v,n])=>{if(v<=ymax)g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#dadce0" stroke-dasharray="4 4"/><text x="${L-4}" y="${Y(v)+4}" font-size="10" text-anchor="end" fill="#5f6368">${v}</text>`;});
+ for(let k=0;k<=4;k++){const x=L+k*(W-L-R)/4,tt=new Date(t0+k*span*60000/4);g+=`<text x="${x}" y="${H-6}" font-size="10" text-anchor="middle" fill="#5f6368">${tt.toTimeString().slice(0,5)}</text>`;}
+ let i=0,leg='';
+ for(const [link,l] of Object.entries(r.links)){const c=RC[i++%RC.length];
+  if(l.t.length){const pts=l.t.map((ts,k)=>X(ts).toFixed(1)+','+Y(l.score[k]).toFixed(1)).join(' ');g+=`<polyline points="${pts}" fill="none" stroke="${c}" stroke-width="1.8"/>`;}
+  leg+=`<span style="color:${c};margin-right:10px">● ${esc(link.replace('>',' → '))}: ${l.level} (${l.now})</span>`;}
+ if(!Object.keys(r.links).length)g+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="#5f6368" font-size="13">No radar data yet - press ▶ Start radar</text>`;
+ svg.innerHTML=g;
+ let lg=card.querySelector('.rleg');if(!lg){lg=document.createElement('div');lg.className='rleg';lg.style.cssText='font-size:12.5px;margin-top:4px';svg.after(lg);}lg.innerHTML=leg;
+}
 </script>
 {% endblock %}

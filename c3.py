@@ -33,6 +33,9 @@ CREATE INDEX IF NOT EXISTS idx_c3_scans ON c3_scans(net_id, ts);
 CREATE TABLE IF NOT EXISTS c3_events(
   id INTEGER PRIMARY KEY, net_id INTEGER, board TEXT, ts TEXT, t TEXT, data TEXT);
 CREATE INDEX IF NOT EXISTS idx_c3_events ON c3_events(net_id, id);
+CREATE TABLE IF NOT EXISTS c3_radar(
+  net_id INTEGER, ts TEXT, link TEXT, w REAL, j REAL, rs REAL, rssi REAL);
+CREATE INDEX IF NOT EXISTS idx_c3_radar ON c3_radar(net_id, ts);
 CREATE TABLE IF NOT EXISTS c3_cmds(
   id INTEGER PRIMARY KEY, net_id INTEGER, cmd TEXT, who TEXT, ts TEXT, delivered INTEGER DEFAULT 0, dts TEXT);
 """
@@ -168,6 +171,26 @@ def api_report():
         d.execute("DELETE FROM c3_scans WHERE net_id=? AND ts < ?", (net["id"],
                   (datetime.datetime.now() - datetime.timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")))
 
+    # radar: 2-second summaries "age,rx,tx,w,j,rstd,rssi;..." (w/j x1e4, rstd/rssi x10)
+    if isinstance(j.get("radar"), str) and j["radar"]:
+        base = datetime.datetime.now()
+        rows = []
+        for rec in j["radar"].split(";")[:400]:
+            f = rec.split(",")
+            if len(f) != 7: continue
+            try:
+                ts = (base - datetime.timedelta(seconds=int(f[0]))).strftime("%Y-%m-%d %H:%M:%S")
+                rows.append((net["id"], ts, f"{f[2]}>{f[1]}", int(f[3]) / 1e4, int(f[4]) / 1e4, int(f[5]) / 10, int(f[6]) / 10))
+            except ValueError:
+                continue
+        d.executemany("INSERT INTO c3_radar(net_id,ts,link,w,j,rs,rssi) VALUES(?,?,?,?,?,?,?)", rows)
+        d.execute("DELETE FROM c3_radar WHERE net_id=? AND ts < ?", (net["id"],
+                  (datetime.datetime.now() - datetime.timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")))
+    if isinstance(j.get("rstate"), dict):
+        d.execute("INSERT INTO c3_events(net_id,board,ts,t,data) SELECT ?,?,?,?,? WHERE NOT EXISTS "
+                  "(SELECT 1 FROM c3_events WHERE id=(SELECT MAX(id) FROM c3_events WHERE net_id=? AND t='rstate') AND data=?)",
+                  (net["id"], me, t, "rstate", json.dumps(dict(j["rstate"], t="rstate")), net["id"], json.dumps(dict(j["rstate"], t="rstate"))))
+
     # replies / chat / update progress the board collected for us
     for o in (j.get("out") or [])[:100]:
         if not isinstance(o, dict) or o.get("t") in ("st", "radar", "fch", "pkt"): continue
@@ -268,6 +291,56 @@ def api_scans():
     if request.args.get("ssid"): q += " AND ssid=?"; a.append(request.args["ssid"])
     rows = db().execute(q + " ORDER BY ts LIMIT 20000", a).fetchall()
     return jsonify(ok=True, scans=[dict(r) for r in rows])
+
+
+# ---------------------------------------------------------------- radar ----
+LEVELS = [(3, "STILL"), (6, "TINY"), (12, "MOTION"), (1e9, "STRONG")]
+
+
+def _radar(net, minutes):
+    """per link: time series of wander (w), jitter (j), signal spread and a motion score
+    (robust z of wander against the link's own quiet level: median + MAD of the last 30 min)"""
+    d = db()
+    now = datetime.datetime.now()
+    since = (now - datetime.timedelta(minutes=max(minutes, 30))).strftime("%Y-%m-%d %H:%M:%S")
+    show_from = (now - datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = d.execute("SELECT ts,link,w,j,rs,rssi FROM c3_radar WHERE net_id=? AND ts>=? ORDER BY ts", (net["id"], since)).fetchall()
+    by = {}
+    for r in rows: by.setdefault(r["link"], []).append(r)
+    links, room = {}, {"score": 0, "level": "STILL"}
+    for link, rs in by.items():
+        ws = sorted(r["w"] for r in rs)
+        med = ws[len(ws) // 2]
+        mad = sorted(abs(x - med) for x in ws)[len(ws) // 2]
+        scale = 1.4826 * mad + 0.0005
+        pts = [r for r in rs if r["ts"] >= show_from]
+        if minutes > 120 and len(pts) > 720:   # long spans: max per bucket so short moves stay visible
+            step = len(pts) // 720 + 1
+            pts = [max(pts[i:i + step], key=lambda r: r["w"]) for i in range(0, len(pts), step)]
+        sc = [round(max(0.0, (r["w"] - med) / scale), 1) for r in pts]
+        last = sc[-1] if sc else 0
+        recent = [x for r, x in zip(pts, sc) if r["ts"] >= (now - datetime.timedelta(seconds=20)).strftime("%Y-%m-%d %H:%M:%S")]
+        cur = max(recent) if recent else 0
+        level = next(name for lim, name in LEVELS if cur < lim)
+        links[link] = dict(t=[int(datetime.datetime.strptime(r["ts"], "%Y-%m-%d %H:%M:%S").timestamp() * 1000) for r in pts], score=sc, w=[round(r["w"], 4) for r in pts],
+                           rssi=[r["rssi"] for r in pts], level=level, now=cur, last_ts=pts[-1]["ts"] if pts else None)
+        if cur >= room["score"]: room = {"score": cur, "level": level}
+    st = d.execute("SELECT data,ts FROM c3_events WHERE net_id=? AND t='rstate' ORDER BY id DESC LIMIT 1", (net["id"],)).fetchone()
+    last = d.execute("SELECT MAX(ts) FROM c3_radar WHERE net_id=?", (net["id"],)).fetchone()[0]
+    fresh = bool(last) and (now - datetime.datetime.strptime(last, "%Y-%m-%d %H:%M:%S")).total_seconds() < 150
+    return dict(ok=True, server_ms=int(now.timestamp() * 1000), links=links, room=room if fresh else {"score": 0, "level": "NO DATA"}, last=last, last_ago=ago(last),
+                state=json.loads(st["data"]) if st else None, levels=[[lim, n] for lim, n in LEVELS[:-1]])
+
+
+@c3.route("/api/v1/c3/radar")
+def api_radar():
+    return jsonify(_radar(_net_by_key(), min(int(request.args.get("minutes", 10)), 7 * 24 * 60)))
+
+
+@c3.route("/c3/<int:nid>/radar")
+@login_required
+def page_radar(nid):
+    return jsonify(_radar(_net_for_user(nid), min(int(request.args.get("minutes", 10)), 7 * 24 * 60)))
 
 
 # ---------------------------------------------------------------- page ----
